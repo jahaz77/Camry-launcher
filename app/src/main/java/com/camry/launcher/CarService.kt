@@ -96,6 +96,13 @@ class CarService : Service() {
         startForeground(1, buildNotification())
         // canción del Bluetooth del estéreo por avisos de fábrica
         runCatching { btMetaReceiver = BtMeta.register(this) }
+        // Topway: pedirle la canción a com.tw.bt al arrancar y cada 90 s (si su proceso se reinicia deja de avisar)
+        if (TwBt.present(this)) {
+            TwBt.bind(this)
+            val app = applicationContext
+            val ask = object : Runnable { override fun run() { TwBt.ask(app); handler.postDelayed(this, 90_000L) } }
+            handler.postDelayed(ask, 1500L)
+        }
         // aviso de "llave puesta / quitada" que mandan algunos estéreos
         runCatching {
             registerReceiver(accReceiver, IntentFilter().apply { (ACC_ON + ACC_OFF).forEach { addAction(it) } })

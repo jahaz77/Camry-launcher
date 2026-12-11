@@ -44,6 +44,8 @@ object BtMeta {
         "com.autochips.bluetooth.avrcpct.AvrcpCtPlayerUtility.action.ACTION_PLAYBACK_DATA_UPDATE",
         "com.nwd.action.ACTION_BT_MUSIC_ID3",
         "com.clw.intent.MEDIA_INFO", "com.clw.intent.MEDIA_PLAY_STATE",
+        // Topway / TW (com.tw.bt): responde cuando se le pregunta
+        TwBt.SEND_ID3, TwBt.BT_CONNECTED,
         // conexión de teléfonos en el Bluetooth del estéreo (para los perfiles)
         "com.goodocom.gocsdk.action.HFP_CONNECTED", "com.goodocom.gocsdk.action.CONNECT_STATE",
         "com.goodocom.gocsdk.action.DEVICE_NAME", "com.goodocom.gocsdk.connect",
@@ -110,10 +112,57 @@ object BtMeta {
         else -> null
     }
 
+    // ── Topway / TW: el aviso no dice si suena; si el tiempo avanza, suena; si se detiene 3 s, pausa ──
+    private var twLastPos = -1L
+    private var twMovedAt = 0L
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val twPause = Runnable {
+        val c = current ?: return@Runnable
+        if (c.playing == true && SystemClock.elapsedRealtime() - twMovedAt >= 2900) {
+            current = c.copy(playing = false, at = SystemClock.elapsedRealtime())
+            onChange?.invoke()
+        }
+    }
+
+    private fun handleTw(ctx: Context, x: Bundle) {
+        TwBt.got++
+        val title = str(x, "musicTitle"); val artist = str(x, "musicArtist")
+        var pos = num(x, "musicProgress"); var dur = num(x, "musicDuration")
+        if (dur in 1..35_999) { dur *= 1000; if (pos >= 0) pos *= 1000 }
+        val prev = current
+        val newSong = title != null && title != prev?.title
+        if (title == null && artist == null) {
+            // el celular se desconectó: com.tw.bt borra la canción
+            if (prev != null) { current = null; twLastPos = -1; addLog("TW: sin canción (celular desconectado)"); main.post { onChange?.invoke() } }
+            return
+        }
+        var playing = prev?.playing == true && !newSong
+        if (pos >= 0) {
+            if (twLastPos >= 0 && pos != twLastPos && !newSong) {
+                playing = true
+                twMovedAt = SystemClock.elapsedRealtime()
+                main.removeCallbacks(twPause); main.postDelayed(twPause, 3000)
+            }
+            twLastPos = pos
+        }
+        current = Track(title, artist, null, playing, dur, pos, "Bluetooth", SystemClock.elapsedRealtime())
+        if (newSong) {
+            addLog("TW: " + (title ?: "—") + (artist?.let { " · $it" } ?: ""))
+            EventLog.add(ctx, "Música del Bluetooth (TW): $title")
+        }
+        main.post { onChange?.invoke() }
+    }
+
     private fun handle(ctx: Context, i: Intent) {
-        val x = i.extras ?: return
         val action = i.action ?: return
+        if (action == TwBt.BT_CONNECTED) {
+            addLog("TW: celular conectado, pido la canción")
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ TwBt.ask(ctx) }, 1500L)
+            return
+        }
+        val x = i.extras ?: return
         count++
+        if (action == TwBt.SEND_ID3) { handleTw(ctx, x); return }
         // ¿algún dato del aviso trae el nombre del teléfono de un perfil?
         val texts = x.keySet().mapNotNull { k ->
             when (val v = runCatching { x.get(k) }.getOrNull()) {

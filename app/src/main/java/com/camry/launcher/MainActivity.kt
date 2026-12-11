@@ -913,7 +913,7 @@ class MainActivity : Activity() {
                         val tiles = tileTest()
                         Greeter.diagnose(this) { info ->
                         runOnUiThread {
-                            dialog().setTitle("Diagnóstico").setMessage(info + "\n\nRED: " + (if (online) "con internet" else "SIN internet") + "\n" + gpsInfo() + "\n" + ObdPairing.status() + "\nMAPA: " + tiles + "\nPERFIL: " + (Profiles.active(this)?.name ?: "ninguno") + " · teléfonos en Bluetooth de Android: " + Profiles.connectedPhones().joinToString { d -> runCatching { d.name }.getOrNull() ?: d.address }.ifEmpty { "ninguno" } + "\nLUCES: " + (Lights.name(this) ?: "sin elegir") + " · " + Lights.lastResult + "\n\nMÚSICA: " + musicReport() + "\nAvisos de música del estéreo (" + BtMeta.count + "):\n" + BtMeta.logText() + "\nAviso de llave: " + (prefs.getString("acc_action", null) ?: "ninguno recibido") + "\n\nBLUETOOTH DEL ESTÉREO:\n" + StereoBt.report(this) + "\n\nAVISOS EN PANTALLA:\n" + StereoBt.notificationsText(this) + "\n\nAPPS DEL ESTÉREO:\n" + StereoBt.appsReport(this) + "\n" + "\nSERVICIOS DE MÚSICA: " + BtAudio.browserServices(this).joinToString { it.packageName }.ifEmpty { "ninguno" } + "\n\nEVENTOS (más reciente arriba):\n" + EventLog.text(this) + "\n\nÚLTIMO ERROR:\n" + (CrashLog.last(this) ?: "ninguno") + "\n\nÚLTIMO CONGELAMIENTO:\n" + (Watchdog.last(this) ?: "ninguno"))
+                            dialog().setTitle("Diagnóstico").setMessage(info + "\n\nRED: " + (if (online) "con internet" else "SIN internet") + "\n" + gpsInfo() + "\n" + ObdPairing.status() + "\nMAPA: " + tiles + "\nPERFIL: " + (Profiles.active(this)?.name ?: "ninguno") + " · teléfonos en Bluetooth de Android: " + Profiles.connectedPhones().joinToString { d -> runCatching { d.name }.getOrNull() ?: d.address }.ifEmpty { "ninguno" } + "\nLUCES: " + (Lights.name(this) ?: "sin elegir") + " · " + Lights.lastResult + "\n\nMÚSICA: " + musicReport() + "\n" + TwBt.report(this) + "\nAvisos de música del estéreo (" + BtMeta.count + "):\n" + BtMeta.logText() + "\nAviso de llave: " + (prefs.getString("acc_action", null) ?: "ninguno recibido") + "\n\nBLUETOOTH DEL ESTÉREO:\n" + StereoBt.report(this) + "\n\nAVISOS EN PANTALLA:\n" + StereoBt.notificationsText(this) + "\n\nAPPS DEL ESTÉREO:\n" + StereoBt.appsReport(this) + "\n" + "\nSERVICIOS DE MÚSICA: " + BtAudio.browserServices(this).joinToString { it.packageName }.ifEmpty { "ninguno" } + "\n\nEVENTOS (más reciente arriba):\n" + EventLog.text(this) + "\n\nÚLTIMO ERROR:\n" + (CrashLog.last(this) ?: "ninguno") + "\n\nÚLTIMO CONGELAMIENTO:\n" + (Watchdog.last(this) ?: "ninguno"))
                                 .setPositiveButton("OK", null)
                                 .setNeutralButton("Ajustes de voz") { _, _ ->
                                     AppUtils.start(this, Intent("com.android.settings.TTS_SETTINGS"))
@@ -1529,6 +1529,8 @@ class MainActivity : Activity() {
     }
 
     private fun mediaKey(code: Int) {
+        // Topway: los botones del Bluetooth van por el servicio del equipo
+        if (btTrack != null && TwBt.command(this, when (code) { KeyEvent.KEYCODE_MEDIA_NEXT -> 1; KeyEvent.KEYCODE_MEDIA_PREVIOUS -> -1; else -> 0 })) return
         val mc = if (btTrack != null) null else controller
         if (mc != null && code == KeyEvent.KEYCODE_MEDIA_NEXT) { mc.transportControls.skipToNext(); return }
         if (mc != null && code == KeyEvent.KEYCODE_MEDIA_PREVIOUS) { mc.transportControls.skipToPrevious(); return }
