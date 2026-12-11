@@ -35,6 +35,7 @@ object TripLog {
     data class Item(val key: String, val name: String, val defEvery: Int)
     val ITEMS = listOf(
         Item("aceite", "Aceite y filtro", 10_000),
+        Item("transmision", "Aceite de transmisión", 60_000),
         Item("aire", "Filtro de aire", 20_000),
         Item("llantas", "Rotación de llantas", 10_000),
         Item("frenos", "Revisión de frenos", 20_000),
@@ -165,7 +166,37 @@ object TripLog {
 
     fun every(ctx: Context, it: Item) = prefs(ctx).getInt("mant_${it.key}_every", it.defEvery)
     fun doneAt(ctx: Context, it: Item): Int? = prefs(ctx).getInt("mant_${it.key}_at", -1).takeIf { v -> v >= 0 }
-    fun markDone(ctx: Context, it: Item, atKm: Int = odometer(ctx)) = prefs(ctx).edit().putInt("mant_${it.key}_at", atKm).apply()
+    fun markDone(ctx: Context, it: Item, atKm: Int = odometer(ctx), note: String = "", whenMs: Long = System.currentTimeMillis()) {
+        // el último servicio manda: si registras uno viejo, no se pisa uno más reciente
+        val prev = doneAt(ctx, it)
+        if (prev == null || atKm >= prev) prefs(ctx).edit().putInt("mant_${it.key}_at", atKm).apply()
+        val list = history(ctx).toMutableList()
+        list.add(Service(it.key, atKm, whenMs, note.trim()))
+        prefs(ctx).edit().putString("mant_hist", JSONArray().apply {
+            list.sortedByDescending { s -> s.km }.take(200).forEach { s -> put(s.json()) }
+        }.toString()).apply()
+    }
+
+    /** Un servicio hecho: qué, a qué kilometraje, cuándo y notas (taller, costo, tipo de aceite…). */
+    data class Service(val key: String, val km: Int, val at: Long, val note: String) {
+        fun json() = JSONObject().apply { put("k", key); put("km", km); put("t", at); put("n", note) }
+        companion object { fun from(o: JSONObject) = Service(o.getString("k"), o.getInt("km"), o.optLong("t"), o.optString("n")) }
+    }
+
+    fun history(ctx: Context, key: String? = null): List<Service> = runCatching {
+        val a = JSONArray(prefs(ctx).getString("mant_hist", "[]"))
+        (0 until a.length()).map { Service.from(a.getJSONObject(it)) }.filter { key == null || it.key == key }
+    }.getOrDefault(emptyList())
+
+    fun deleteService(ctx: Context, s: Service) {
+        val list = history(ctx).filter { it != s }
+        prefs(ctx).edit().putString("mant_hist", JSONArray().apply { list.forEach { put(it.json()) } }.toString()).apply()
+        // si era el último, el "último servicio" pasa al anterior
+        val item = ITEMS.firstOrNull { it.key == s.key } ?: return
+        val latest = list.filter { it.key == s.key }.maxByOrNull { it.km }
+        if (latest != null) prefs(ctx).edit().putInt("mant_${item.key}_at", latest.km).apply()
+        else if (doneAt(ctx, item) == s.km) prefs(ctx).edit().remove("mant_${item.key}_at").apply()
+    }
     fun setEvery(ctx: Context, it: Item, km: Int) = prefs(ctx).edit().putInt("mant_${it.key}_every", km).apply()
 
     /** Km que faltan (negativo = ya se pasó). null si nunca se registró. */

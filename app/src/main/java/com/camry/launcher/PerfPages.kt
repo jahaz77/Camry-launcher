@@ -302,17 +302,48 @@ class PerfPages(private val act: Activity, private val skin: LauncherTheme, priv
 
     private fun itemDialog(it: TripLog.Item) {
         if (!TripLog.hasOdometer(act)) { editOdometer(); return }
+        val hist = TripLog.history(act, it.key)
+        val tip = if (it.key == "transmision") "\n\nTu Camry 2008 usa ATF WS (Toyota). Toyota lo marca \"de por vida\", pero en Monterrey (calor y tráfico) se recomienda cambio parcial cada 60,000 km. Si nunca se ha cambiado y tiene muchos km, consulta al taller antes." else ""
         dialog().setTitle(it.name)
-            .setItems(arrayOf("Lo acabo de hacer", "Lo hice en otro kilometraje…", "Cambiar cada cuántos km")) { _, w ->
+            .setItems(arrayOf("Lo acabo de hacer", "Lo hice en otro kilometraje…", "Ver historial (${hist.size})", "Cambiar cada cuántos km")) { _, w ->
                 when (w) {
-                    0 -> { TripLog.markDone(act, it); refreshMant() }
+                    0 -> askNote(it) { note -> TripLog.markDone(act, it, note = note); refreshMant() }
                     1 -> askNumber("¿A qué kilometraje se hizo?", null, TripLog.odometer(act).toString(), false) { v ->
-                        v.toIntOrNull()?.let { km -> TripLog.markDone(act, it, km); refreshMant() }
+                        v.toIntOrNull()?.let { km -> askNote(it) { note -> TripLog.markDone(act, it, km, note); refreshMant() } }
                     }
-                    2 -> askNumber("Cada cuántos km", null, TripLog.every(act, it).toString(), false) { v ->
+                    2 -> showHistory(it)
+                    3 -> askNumber("Cada cuántos km", if (tip.isNotEmpty()) tip.trim() else null, TripLog.every(act, it).toString(), false) { v ->
                         v.toIntOrNull()?.takeIf { k -> k > 0 }?.let { k -> TripLog.setEvery(act, it, k); refreshMant() }
                     }
                 }
+            }.setNegativeButton("Cerrar", null).show()
+    }
+
+    /** Nota opcional del servicio: taller, costo, qué se usó… */
+    private fun askNote(it: TripLog.Item, done: (String) -> Unit) {
+        val hint = when (it.key) {
+            "transmision" -> "Ej.: cambio parcial 4 L ATF WS, taller X, \$1,400"
+            "aceite" -> "Ej.: 5W-20 sintético, filtro Toyota, \$900"
+            else -> "Ej.: taller, piezas, costo"
+        }
+        val input = EditText(act).apply { this.hint = hint; setSingleLine(false); maxLines = 3 }
+        val box = FrameLayout(act).apply { setPadding(px(24f), px(8f), px(24f), 0); addView(input) }
+        dialog().setTitle("Notas (opcional)").setView(box)
+            .setPositiveButton("Guardar") { _, _ -> done(input.text.toString()) }
+            .setNegativeButton("Sin notas") { _, _ -> done("") }.show()
+    }
+
+    private fun showHistory(it: TripLog.Item) {
+        val hist = TripLog.history(act, it.key)
+        if (hist.isEmpty()) { dialog().setTitle(it.name).setMessage("Todavía no hay servicios registrados.").setPositiveButton("OK", null).show(); return }
+        val df = SimpleDateFormat("d MMM yyyy", Locale("es", "MX"))
+        val rows = hist.map { h -> String.format(Locale.US, "%,d km", h.km) + " · " + (if (h.at > 0) df.format(java.util.Date(h.at)) else "") + if (h.note.isNotBlank()) "\n" + h.note else "" }
+        dialog().setTitle("Historial · ${it.name}")
+            .setItems(rows.toTypedArray()) { _, k ->
+                val h = hist[k]
+                dialog().setTitle(String.format(Locale.US, "%,d km", h.km)).setMessage(h.note.ifBlank { "Sin notas" })
+                    .setNeutralButton("Borrar") { _, _ -> TripLog.deleteService(act, h); refreshMant() }
+                    .setPositiveButton("OK", null).show()
             }.setNegativeButton("Cerrar", null).show()
     }
 }
