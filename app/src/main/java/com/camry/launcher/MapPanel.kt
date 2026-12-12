@@ -164,6 +164,14 @@ class MapPanel(
         sp.addView(gap(2f))
         sp.addView(text("KM/H", 10f, skin.textDim).apply { letterSpacing = 0.2f; gravity = Gravity.CENTER }, lp(MATCH, WRAP))
         right.addView(sp, lp(px(92f), px(92f)))
+        // señal del límite de velocidad de la calle (si se conoce)
+        limitText = text("", 22f, Color.BLACK, medium = true).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(px(5f), Color.rgb(220, 30, 40)) }
+            visibility = View.GONE
+        }
+        right.addView(gap(8f))
+        right.addView(limitText, lp(px(56f), px(56f)))
         right.addView(gap(10f))
         compassText = text("N", 12f, Color.rgb(255, 90, 95), medium = true).apply {
             gravity = Gravity.CENTER
@@ -305,6 +313,19 @@ class MapPanel(
         Places.all(act).forEachIndexed { i, p -> chip(p.name, cols[i % cols.size], null, { actions.navigate(p.name) }, { actions.places() }) }
         chip("Gasolinera", Color.rgb(245, 185, 66), null, { actions.navigate("gasolinera") })
         chip("＋ Lugar", skin.textDim, null, { actions.places() })
+    }
+
+    private var limitText: TextView? = null
+    private var speedCircle: GradientDrawable? = null
+
+    fun setLimit(v: Int?) {
+        limitText?.let { it.text = v?.toString() ?: ""; it.visibility = if (v == null) View.GONE else View.VISIBLE }
+    }
+
+    /** El círculo de velocidad se pone rojo si vas arriba del límite. */
+    fun setOver(over: Boolean) {
+        if (!::speedText.isInitialized) return
+        speedText.setTextColor(if (over) Color.rgb(255, 90, 95) else skin.text)
     }
 
     fun setEta(key: String, minutes: Int?) { chipTimes[key]?.text = minutes?.let { "$it min" } ?: "" }

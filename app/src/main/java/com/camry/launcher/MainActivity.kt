@@ -539,6 +539,8 @@ class MainActivity : Activity() {
                 !has -> "Mantén presionado para guardar"
                 eta == null -> if (online) "Calculando…" else "Sin internet"
                 else -> "%.1f km · ".format(java.util.Locale.US, eta.km) + when {
+                    eta.live && eta.delayMin > 0 -> "tráfico: +${eta.delayMin} min"
+                    eta.live -> "sin tráfico"
                     eta.rush >= 1.4f -> "hora pico (estimado)"
                     eta.rush > 1.05f -> "tráfico moderado (estimado)"
                     else -> "fluido"
@@ -622,6 +624,9 @@ class MainActivity : Activity() {
 
     private fun updateMap(l: Location, kmh: Float) {
         if (::mapPanel.isInitialized) mapPanel.onLocation(l, kmh, road.heading)
+        prefs.edit().putFloat("last_lat", l.latitude.toFloat()).putFloat("last_lon", l.longitude.toFloat()).apply()
+        SpeedLimit.onLocation(this, l, kmh) { runOnUiThread { if (::mapPanel.isInitialized) mapPanel.setLimit(SpeedLimit.limit) } }
+        if (::mapPanel.isInitialized) mapPanel.setOver(SpeedLimit.limit?.let { kmh > it + SpeedLimit.margin(this) } == true)
         if (lastCommuteAt == 0L) refreshCommute()
         if (weatherAt == 0L) refreshWeather()
     }
@@ -896,7 +901,13 @@ class MainActivity : Activity() {
             "Perfiles (Jahaz / Diana) y luces",
             "Animación de inicio: " + if (prefs.getBoolean("startup_anim", true)) "Sí" else "No",
             "Ver la animación de inicio",
-            "Prender Bluetooth de Android para OBD2 y luces: " + if (AndroidBt.autoAllowed(this)) "Sí" else "No"
+            "Prender Bluetooth de Android para OBD2 y luces: " + if (AndroidBt.autoAllowed(this)) "Sí" else "No",
+            "Tema automático día / noche: " + if (ThemeManager.autoDayNight(this)) "Sí" else "No",
+            "Límite de velocidad y alerta: " + if (!SpeedLimit.enabled(this)) "No" else if (SpeedLimit.alertOn(this)) "Sí, con alerta (+${SpeedLimit.margin(this)} km/h)" else "Sí, sin alerta",
+            "Tráfico real (TomTom): " + if (Commute.tomtomKey(this).isNotEmpty()) "Sí" else "No (estimado)",
+            "Buscar actualización (versión ${Updater.current(this)})",
+            "Respaldo: guardar todo en la memoria",
+            "Respaldo: cargar"
         )
         dialog().setTitle("Opciones")
             .setItems(items) { _, which ->
@@ -947,6 +958,23 @@ class MainActivity : Activity() {
                         .setMessage("Lo usan el OBD2 y las luces. Ojo: en tu estéreo, prenderlo por código hizo que se reiniciara completo al encender. Actívalo solo para probar; si se vuelve a reiniciar, ponlo en No.")
                         .setPositiveButton("Activar") { _, _ -> AndroidBt.setAutoAllowed(this, true); Thread { AndroidBt.ensureOn(this, "lo activaste en Opciones") }.start() }
                         .setNegativeButton("Cancelar", null).show()
+                    22 -> dayNightDialog()
+                    23 -> dialog().setTitle("Límite de velocidad")
+                        .setItems(arrayOf("Mostrar límite y avisar si lo rebaso", "Solo mostrar el límite", "Apagado", "Margen antes de avisar: ${SpeedLimit.margin(this)} km/h")) { _, w ->
+                            when (w) {
+                                0 -> prefs.edit().putBoolean("speed_limit", true).putBoolean("speed_alert", true).apply()
+                                1 -> prefs.edit().putBoolean("speed_limit", true).putBoolean("speed_alert", false).apply()
+                                2 -> prefs.edit().putBoolean("speed_limit", false).apply()
+                                3 -> dialog().setTitle("Margen").setItems(arrayOf("5 km/h", "10 km/h", "15 km/h", "20 km/h")) { _, k -> prefs.edit().putInt("speed_margin", (k + 1) * 5).apply() }.show()
+                            }
+                        }.setNegativeButton("Cerrar", null).show()
+                    24 -> askText("Llave de TomTom (tráfico real)", "Pégala aquí (déjala vacía para usar el estimado)", Commute.tomtomKey(this)) {
+                        Commute.setTomtomKey(this, it); toast(if (it.isBlank()) "Tráfico estimado" else "Tráfico real activado"); refreshCommute(force = true)
+                    }
+                    25 -> { toast("Buscando…"); checkUpdate(true) }
+                    26 -> toast(Backup.export(this))
+                    27 -> dialog().setTitle("¿Cargar el respaldo?").setMessage("Se reemplazan perfiles, lugares, mantenimiento, viajes y ajustes por los de ${Backup.file().absolutePath}.")
+                        .setPositiveButton("Cargar") { _, _ -> toast(Backup.import(this)); recreate() }.setNegativeButton("Cancelar", null).show()
                 }
             }
             .setNegativeButton("Cerrar", null)
@@ -1584,6 +1612,9 @@ class MainActivity : Activity() {
                 if (tickCount % 60 == 0) refreshCommute()
                 // Algunos estéreos no avisan cuando aparece una fuente de música nueva: revisar seguido
                 if (tickCount % 3 == 0 && visible && !mediaNeedsAccess) recheckMedia()
+                // tema automático de día / de noche
+                if (tickCount % 60 == 30 && visible && ThemeManager.current(this).id != skin.id) recreate()
+                if (tickCount % 600 == 20 && online) checkUpdate(false)
                 if (tickCount % 1800 == 0 && tickCount > 0) refreshWeather()
             }
             handler.postDelayed(this, 1000L)
@@ -1591,6 +1622,45 @@ class MainActivity : Activity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+    // ---------------------------------------------------------------- actualizaciones
+
+    private fun checkUpdate(manual: Boolean) {
+        Updater.check(this, force = manual) { r ->
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (r == null) { if (manual) toast("Ya tienes la versión más nueva (${Updater.current(this)})"); return@runOnUiThread }
+                dialog().setTitle("Hay una versión nueva: v${r.number}")
+                    .setMessage("Tienes la v${Updater.current(this)}." + (if (r.notes.isNotBlank()) "\n\n" + r.notes.take(400) else "") + "\n\n¿Descargarla e instalarla? (con el carro estacionado)")
+                    .setPositiveButton("Actualizar") { _, _ -> Updater.install(this, r) { m -> runOnUiThread { toast(m) } } }
+                    .setNegativeButton("Después", null).show()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- tema de día y de noche
+
+    private fun dayNightDialog() {
+        val all = ThemeManager.loadAll(this)
+        val la = prefs.getFloat("last_lat", 25.6866f).toDouble(); val lo = prefs.getFloat("last_lon", -100.3161f).toDouble()
+        val t = Sun.times(la, lo)
+        val sun = t?.let { "Hoy: amanece ${Sun.fmt(it.first)} · anochece ${Sun.fmt(it.second)}" } ?: ""
+        if (ThemeManager.autoDayNight(this)) {
+            dialog().setTitle("Tema automático").setMessage(sun + "\n\nDe día: " + (all.firstOrNull { it.id == ThemeManager.dayTheme(this) }?.name ?: "?") + "\nDe noche: " + (all.firstOrNull { it.id == ThemeManager.nightTheme(this) }?.name ?: "?"))
+                .setPositiveButton("Apagar") { _, _ -> ThemeManager.setDayNight(this, null, null); recreate() }
+                .setNeutralButton("Cambiar temas") { _, _ -> ThemeManager.setDayNight(this, null, null); dayNightDialog() }
+                .setNegativeButton("Cerrar", null).show()
+            return
+        }
+        val names = all.map { it.name }.toTypedArray()
+        dialog().setTitle("Tema de DÍA").setItems(names) { _, d ->
+            dialog().setTitle("Tema de NOCHE").setItems(names) { _, n ->
+                ThemeManager.setDayNight(this, all[d].id, all[n].id)
+                toast("Listo. $sun")
+                recreate()
+            }.show()
+        }.show()
+    }
 
     // ---------------------------------------------------------------- animación de arranque
 

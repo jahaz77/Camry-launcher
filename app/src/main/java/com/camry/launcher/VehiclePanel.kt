@@ -327,13 +327,21 @@ class VehiclePanel(
     private fun readCodes() {
         if (!Obd.snap.connected) { dialog().setTitle("OBD2 sin conectar").setMessage("Conecta el adaptador y pon la llave para leer los códigos.").setPositiveButton("OK", null).show(); return }
         Obd.readDtc { codes ->
-            act.runOnUiThread {
-                val msg = when {
-                    codes == null -> "No pude leer los códigos. Intenta de nuevo."
-                    codes.isEmpty() -> "No hay códigos de falla guardados. Todo en orden."
-                    else -> codes.joinToString("\n") { "• $it" } + "\n\nPregúntale al asistente qué significa cada código."
+            Obd.readPending { pend ->
+                act.runOnUiThread {
+                    val pending = pend.orEmpty().filter { it !in codes.orEmpty() }
+                    fun line(c: String) = "• $c — " + Dtc.describe(c) + if (Dtc.urgent(c)) "\n   ⚠ Revísalo pronto: puede dañar el motor o la transmisión." else ""
+                    val msg = when {
+                        codes == null -> "No pude leer los códigos. Intenta de nuevo."
+                        codes.isEmpty() && pending.isEmpty() -> "No hay códigos de falla. Todo en orden."
+                        else -> (if (codes.isNotEmpty()) "GUARDADOS (prenden el check engine):\n" + codes.joinToString("\n") { line(it) } else "") +
+                            (if (pending.isNotEmpty()) (if (codes.isNotEmpty()) "\n\n" else "") + "PENDIENTES (detectados una vez, aún sin check engine):\n" + pending.joinToString("\n") { line(it) } else "") +
+                            "\n\nEs una guía general; confírmalo con tu mecánico."
+                    }
+                    val d = dialog().setTitle("Códigos de falla").setMessage(msg).setPositiveButton("OK", null)
+                    if (!codes.isNullOrEmpty() || pending.isNotEmpty()) d.setNeutralButton("Borrar códigos") { _, _ -> clearCodes() }
+                    d.show()
                 }
-                dialog().setTitle("Códigos de falla").setMessage(msg).setPositiveButton("OK", null).show()
             }
         }
     }

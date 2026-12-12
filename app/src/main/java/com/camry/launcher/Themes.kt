@@ -56,12 +56,24 @@ object ThemeManager {
 
     fun current(ctx: Context): LauncherTheme {
         val all = loadAll(ctx)
-        val id = prefs(ctx).getString(KEY_THEME, null)
+        var id = prefs(ctx).getString(KEY_THEME, null)
+        // tema automático: uno de día y otro de noche según el amanecer y el atardecer
+        if (autoDayNight(ctx)) {
+            val p = prefs(ctx)
+            val night = Sun.isNight(p.getFloat("last_lat", 25.6866f).toDouble(), p.getFloat("last_lon", -100.3161f).toDouble())
+            id = if (night) nightTheme(ctx) else dayTheme(ctx)
+        }
         val t = all.firstOrNull { it.id == id } ?: all.first()
         // el color del perfil activo (Jahaz azul, Diana rosa) manda sobre el del tema
         val p = runCatching { Profiles.active(ctx) }.getOrNull() ?: return t
         return t.copy(accent = p.accent)
     }
+
+    fun autoDayNight(ctx: Context) = prefs(ctx).getString("theme_day", null) != null && prefs(ctx).getString("theme_night", null) != null
+    fun dayTheme(ctx: Context) = prefs(ctx).getString("theme_day", null)
+    fun nightTheme(ctx: Context) = prefs(ctx).getString("theme_night", null)
+    fun setDayNight(ctx: Context, day: String?, night: String?) =
+        prefs(ctx).edit().putString("theme_day", day).putString("theme_night", night).apply()
 
     fun select(ctx: Context, id: String) {
         prefs(ctx).edit().putString(KEY_THEME, id).apply()

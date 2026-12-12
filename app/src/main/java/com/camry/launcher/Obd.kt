@@ -94,6 +94,12 @@ object Obd {
         })
     }
 
+    /** Códigos pendientes (modo 07): fallas detectadas una vez que aún no prenden el check engine. */
+    fun readPending(done: (List<String>?) -> Unit) {
+        if (!snap.connected) { done(null); return }
+        jobs.offer("07" to { r -> done(r?.let { parseDtc(it, "47") }) })
+    }
+
     /** Borra los códigos y apaga el check engine (modo 04). */
     fun clearDtc(done: (Boolean) -> Unit) {
         if (!snap.connected) { done(false); return }
@@ -270,11 +276,11 @@ object Obd {
         return if (bytes.isEmpty()) null else bytes.toIntArray().let { if (it.size < 2) intArrayOf(it[0], 0) else it }
     }
 
-    fun parseDtc(r: String): List<String> {
+    fun parseDtc(r: String, header: String = "43"): List<String> {
         val codes = mutableListOf<String>()
         for (line in r.uppercase().split('\r', '\n')) {
             var c = line.replace(Regex("[^0-9A-F]"), "")
-            val i = c.indexOf("43")
+            val i = c.indexOf(header)
             if (i < 0) continue
             c = c.substring(i + 2)
             if ((c.length / 2) % 2 == 1) c = c.substring(2) // CAN: primer byte = cantidad

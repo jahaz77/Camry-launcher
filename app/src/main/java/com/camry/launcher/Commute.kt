@@ -16,7 +16,20 @@ import java.util.Calendar
 object Commute {
     const val UA = "CamryLauncher/1.0 (launcher personal para estereo de auto)"
 
-    data class Eta(val minutes: Int, val km: Double, val rush: Float, val at: Long)
+    /** live = tráfico real (TomTom); si no, rush es el margen estimado por la hora. */
+    data class Eta(val minutes: Int, val km: Double, val rush: Float, val at: Long, val live: Boolean = false, val delayMin: Int = 0)
+
+    /** Llave gratuita de TomTom (developer.tomtom.com) para tráfico real; vacía = estimado. */
+    fun tomtomKey(ctx: Context) = ThemeManager.prefs(ctx).getString("tomtom_key", "")?.trim().orEmpty()
+    fun setTomtomKey(ctx: Context, k: String) { ThemeManager.prefs(ctx).edit().putString("tomtom_key", k.trim()).apply(); cache.clear() }
+
+    private fun tomtom(key: String, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): Eta? = runCatching {
+        val o = JSONObject(get("https://api.tomtom.com/routing/1/calculateRoute/$fromLat,$fromLon:$toLat,$toLon/json?traffic=true&travelMode=car&key=" + Uri.encode(key)))
+        val sum = o.getJSONArray("routes").getJSONObject(0).getJSONObject("summary")
+        val t = sum.getInt("travelTimeInSeconds"); val d = sum.optInt("trafficDelayInSeconds")
+        val base = (t - d).coerceAtLeast(1)
+        Eta((t / 60.0).toInt().coerceAtLeast(1), sum.getInt("lengthInMeters") / 1000.0, t.toFloat() / base, System.currentTimeMillis(), true, d / 60)
+    }.getOrNull()
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Eta>()
 
@@ -90,6 +103,8 @@ object Commute {
         val to = coords(ctx, key) ?: address(ctx, key).takeIf { it.isNotBlank() }?.let { a ->
             geocode(a)?.also { setCoords(ctx, key, it.first, it.second) }
         } ?: return null
+        val tk = tomtomKey(ctx)
+        if (tk.isNotEmpty()) tomtom(tk, fromLat, fromLon, to.first, to.second)?.let { cache[key] = it; return it }
         return runCatching {
             val o = JSONObject(get("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;${to.second},${to.first}?overview=false"))
             val r = o.getJSONArray("routes").getJSONObject(0)
