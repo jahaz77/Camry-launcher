@@ -1613,7 +1613,7 @@ class MainActivity : Activity() {
                 // Algunos estéreos no avisan cuando aparece una fuente de música nueva: revisar seguido
                 if (tickCount % 3 == 0 && visible && !mediaNeedsAccess) recheckMedia()
                 // tema automático de día / de noche
-                if (tickCount % 60 == 30 && visible && ThemeManager.current(this).id != skin.id) recreate()
+                if (tickCount % 60 == 30 && visible && ThemeManager.current(this@MainActivity).id != skin.id) recreate()
                 if (tickCount % 600 == 20 && online) checkUpdate(false)
                 if (tickCount % 1800 == 0 && tickCount > 0) refreshWeather()
             }
